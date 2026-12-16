@@ -1,12 +1,14 @@
 package dev.xcrafttm.ddlumen.mixin;
 
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import dev.xcrafttm.ddlumen.light.EntityLight;
 import net.minecraft.client.renderer.entity.LivingEntityRenderer;
+import net.minecraft.world.entity.LivingEntity;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
-import net.minecraft.world.entity.LivingEntity;
 //#if MC >= 1.21.11
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.client.renderer.SubmitNodeCollector;
@@ -33,41 +35,29 @@ public abstract class EntityTintMixin {
     }
 
     //#if MC >= 26.1
-    @Inject(method = "submit(Lnet/minecraft/client/renderer/entity/state/LivingEntityRenderState;Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/SubmitNodeCollector;Lnet/minecraft/client/renderer/state/level/CameraRenderState;)V",
-            at = @At("HEAD"))
+    @WrapMethod(method = "submit(Lnet/minecraft/client/renderer/entity/state/LivingEntityRenderState;Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/SubmitNodeCollector;Lnet/minecraft/client/renderer/state/level/CameraRenderState;)V")
     //#else
-    @Inject(method = "submit(Lnet/minecraft/client/renderer/entity/state/LivingEntityRenderState;Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/SubmitNodeCollector;Lnet/minecraft/client/renderer/state/CameraRenderState;)V",
-            at = @At("HEAD"))
+    @WrapMethod(method = "submit(Lnet/minecraft/client/renderer/entity/state/LivingEntityRenderState;Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/SubmitNodeCollector;Lnet/minecraft/client/renderer/state/CameraRenderState;)V")
     //#endif
-    private void ddlumen$beginTint(LivingEntityRenderState state, PoseStack pose, SubmitNodeCollector collector,
-                                   CameraRenderState camera, CallbackInfo ci) {
-        EntityLight.beginTint(EntityLight.tintOf(state));
-    }
-
-    //#if MC >= 26.1
-    @Inject(method = "submit(Lnet/minecraft/client/renderer/entity/state/LivingEntityRenderState;Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/SubmitNodeCollector;Lnet/minecraft/client/renderer/state/level/CameraRenderState;)V",
-            at = @At("RETURN"))
-    //#else
-    @Inject(method = "submit(Lnet/minecraft/client/renderer/entity/state/LivingEntityRenderState;Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/SubmitNodeCollector;Lnet/minecraft/client/renderer/state/CameraRenderState;)V",
-            at = @At("RETURN"))
-    //#endif
-    private void ddlumen$endTint(LivingEntityRenderState state, PoseStack pose, SubmitNodeCollector collector,
-                                 CameraRenderState camera, CallbackInfo ci) {
-        EntityLight.endTint();
+    private void ddlumen$wrapTint(LivingEntityRenderState state, PoseStack pose, SubmitNodeCollector collector,
+                                  CameraRenderState camera, Operation<Void> original) {
+        int prev = EntityLight.beginTint(EntityLight.tintOf(state));
+        try {
+            original.call(state, pose, collector, camera);
+        } finally {
+            EntityLight.endTint(prev);
+        }
     }
     //#else
-    @Inject(method = "render(Lnet/minecraft/world/entity/LivingEntity;FFLcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;I)V",
-            at = @At("HEAD"))
-    private void ddlumen$beginTint(LivingEntity entity, float yaw, float partialTick, com.mojang.blaze3d.vertex.PoseStack pose,
-                                   net.minecraft.client.renderer.MultiBufferSource buffers, int light, CallbackInfo ci) {
-        EntityLight.beginTint(EntityLight.tint(entity));
-    }
-
-    @Inject(method = "render(Lnet/minecraft/world/entity/LivingEntity;FFLcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;I)V",
-            at = @At("RETURN"))
-    private void ddlumen$endTint(LivingEntity entity, float yaw, float partialTick, com.mojang.blaze3d.vertex.PoseStack pose,
-                                 net.minecraft.client.renderer.MultiBufferSource buffers, int light, CallbackInfo ci) {
-        EntityLight.endTint();
+    @WrapMethod(method = "render(Lnet/minecraft/world/entity/LivingEntity;FFLcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;I)V")
+    private void ddlumen$wrapTint(LivingEntity entity, float yaw, float partialTick, com.mojang.blaze3d.vertex.PoseStack pose,
+                                  net.minecraft.client.renderer.MultiBufferSource buffers, int light, Operation<Void> original) {
+        int prev = EntityLight.beginTint(EntityLight.tint(entity));
+        try {
+            original.call(entity, yaw, partialTick, pose, buffers, light);
+        } finally {
+            EntityLight.endTint(prev);
+        }
     }
     //#endif
 }

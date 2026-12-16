@@ -18,6 +18,7 @@ import net.irisshaders.iris.api.v0.IrisProgram;
 /** Iris, when installed. Only the nested class touches Iris' classes. */
 public final class IrisCompat {
     private static final boolean LOADED = FabricLoader.getInstance().isModLoaded("iris");
+    private static volatile boolean assigned;
 
     private IrisCompat() {
     }
@@ -35,15 +36,22 @@ public final class IrisCompat {
         return !LOADED || !Iris.shaderPackInUse() || Iris.reverseZ();
     }
 
-    /** True when a shader-pack program draws the light (not our own shader). */
+    /** True when a shader-pack program is actively assigned to draw the light (not our own post-shader pass). */
     public static boolean programAssigned() {
-        return LOADED && !"NONE".equals(LumenConfig.get().irisProgram);
+        return LOADED && assigned && !"NONE".equals(LumenConfig.get().irisProgram);
     }
 
     /** Tells Iris which shader-pack program draws [pipeline] (Iris swaps the program out while a pack is active). */
     //#if MC >= 1.21.11
     public static void assignPipeline(RenderPipeline pipeline) {
-        if (LOADED) Iris.assign(pipeline, LumenConfig.get().irisProgram);
+        if (!LOADED) return;
+        String programName = LumenConfig.get().irisProgram;
+        if ("NONE".equals(programName)) {
+            assigned = false;
+            return;
+        }
+        Iris.assign(pipeline, programName);
+        assigned = true;
     }
     //#endif
 
@@ -66,7 +74,6 @@ public final class IrisCompat {
 
         //#if MC >= 1.21.11
         static void assign(RenderPipeline pipeline, String programName) {
-            if (programName.equals("NONE")) return;
             IrisProgram program;
             try {
                 program = IrisProgram.valueOf(programName);

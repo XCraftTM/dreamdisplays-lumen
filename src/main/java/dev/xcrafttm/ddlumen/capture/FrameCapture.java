@@ -27,58 +27,76 @@ public final class FrameCapture {
     }
 
     private static final Map<UUID, ZoneFrame> FRAMES = new ConcurrentHashMap<>();
+    /** Separate map for external (e.g. Beam) frames so ending an external cast reveals any paused DD video frame. */
+    private static final Map<UUID, ZoneFrame> EXTERNAL_FRAMES = new ConcurrentHashMap<>();
     private static final Map<UUID, Stats> STATS = new ConcurrentHashMap<>();
     /** Frames uploaded outside a display's upload (popouts, previews): not ours. */
-    private static long foreignUploads;
+    private static volatile long foreignUploads;
     /** When another mod last handed in a frame of a display (see LumenFrames); those win over its own video. */
     private static final Map<UUID, Long> EXTERNAL = new ConcurrentHashMap<>();
     private static final long RECENT_NS = 500_000_000L;
 
     /** What arrived for one display, for /ddlumen status and the log. */
     public static final class Stats {
-        public long frames, skipped;
-        public long lastFrameNs;
-        public String format = "-", lastSkip = "-";
+        public volatile long frames, skipped;
+        public volatile long lastFrameNs;
+        public volatile String format = "-", lastSkip = "-";
     }
+
     /** The display whose frame is being uploaded right now (set around Dream Displays' upload call). */
     private static UUID uploading;
 
     private FrameCapture() {
     }
 
-    public static void beginUpload(UUID display) {
+    public static UUID beginUpload(UUID display) {
+        UUID prev = uploading;
         uploading = display;
+        return prev;
     }
 
-    public static void endUpload() {
-        uploading = null;
+    public static void endUpload(UUID previous) {
+        uploading = previous;
     }
 
-    /** The latest color grid of [display], or null when none was captured yet. */
+    /** The latest color grid of [display] (preferring an active external picture), or null when none was captured. */
     public static ZoneFrame latest(UUID display) {
+        return latest(display, System.nanoTime());
+    }
+
+    /** The latest color grid of [display] (preferring an active external picture), or null when none was captured. */
+    public static ZoneFrame latest(UUID display, long nowNs) {
+        if (external(display, nowNs)) {
+            ZoneFrame ext = EXTERNAL_FRAMES.get(display);
+            if (ext != null) return ext;
+        }
         return FRAMES.get(display);
     }
 
     public static void forget(UUID display) {
         FRAMES.remove(display);
+        EXTERNAL_FRAMES.remove(display);
         STATS.remove(display);
         EXTERNAL.remove(display);
     }
 
     public static void clear() {
         FRAMES.clear();
+        EXTERNAL_FRAMES.clear();
         STATS.clear();
         EXTERNAL.clear();
     }
 
     /** An RGBA frame of a picture another mod draws on the display (see LumenFrames). */
     public static void captureExternal(UUID display, ByteBuffer rgba, int width, int height) {
-        EXTERNAL.put(display, System.nanoTime());
-        interleaved(display, rgba, width, height, 4, "outside picture ");
+        if (display == null || rgba == null) return;
+        interleaved(display, rgba, width, height, 4, "outside picture ", true);
     }
 
     public static void endExternal(UUID display) {
-        if (EXTERNAL.remove(display) != null) FRAMES.remove(display);
+        if (display == null) return;
+        EXTERNAL.remove(display);
+        EXTERNAL_FRAMES.remove(display);
     }
 
     /** Whether another mod handed in frames of [display] within the last half second. */
@@ -110,18 +128,24 @@ public final class FrameCapture {
         }
     }
 
-    private static void captured(UUID display, String format, ZoneFrame frame) {
+    private static void captured(UUID display, String format, ZoneFrame frame, boolean isExternal) {
         Stats st = STATS.computeIfAbsent(display, id -> new Stats());
         if (st.frames++ == 0 || !format.equals(st.format)) {
             DdLumen.LOGGER.info("Display {}: frames arrive ({})", display, format);
         }
         st.format = format;
         st.lastFrameNs = frame.nanoTime();
-        FRAMES.put(display, frame);
+        if (isExternal) {
+            EXTERNAL.put(display, frame.nanoTime());
+            EXTERNAL_FRAMES.put(display, frame);
+        } else {
+            FRAMES.put(display, frame);
+        }
     }
 
     /** An RGB24 / RGBA32 frame, rows top to bottom. */
     public static void captureInterleaved(ByteBuffer src, int width, int height, int bytesPerPixel) {
+        if (src == null) return;
         UUID display = uploading;
         if (display == null) {
             foreignUploads++;
@@ -129,16 +153,21 @@ public final class FrameCapture {
         }
         // another mod's picture covers the video
         if (external(display, System.nanoTime())) return;
-        interleaved(display, src, width, height, bytesPerPixel, "");
+        interleaved(display, src, width, height, bytesPerPixel, "", false);
     }
 
-    private static void interleaved(UUID display, ByteBuffer src, int width, int height, int bytesPerPixel, String what) {
+    private static void interleaved(UUID display, ByteBuffer src, int width, int height, int bytesPerPixel,
+                                    String what, boolean isExternal) {
         if (bytesPerPixel < 3 || width <= 0 || height <= 0) {
             skipped(display, "RGB " + width + "x" + height + ", " + bytesPerPixel + " bytes per pixel");
             return;
         }
-        if (src.capacity() < (long) width * height * bytesPerPixel) {
-            skipped(display, "RGB " + width + "x" + height + " but the buffer holds only " + src.capacity() + " bytes");
+        // External API (LumenFrames) reads from index 0; Dream Displays uploads read from src.position().
+        int base = isExternal ? 0 : src.position();
+        int available = src.limit() - base;
+        long needed = (long) width * height * bytesPerPixel;
+        if (available < needed) {
+            skipped(display, "RGB " + width + "x" + height + " but the buffer holds only " + available + " bytes");
             return;
         }
         LumenConfig cfg = LumenConfig.get();
@@ -154,7 +183,7 @@ public final class FrameCapture {
                 float r = 0, g = 0, b = 0;
                 for (int b2 = 0; b2 < sy; b2++) {
                     int y = y0 + (int) ((b2 + 0.5f) * (y1 - y0) / sy);
-                    int row = y * stride;
+                    int row = base + y * stride;
                     for (int a = 0; a < sx; a++) {
                         int x = x0 + (int) ((a + 0.5f) * (x1 - x0) / sx);
                         int p = row + x * bytesPerPixel;
@@ -170,11 +199,12 @@ public final class FrameCapture {
                 rgb[k + 2] = b * n;
             }
         }
-        captured(display, what + "RGB " + width + "x" + height, new ZoneFrame(zx, zy, rgb, System.nanoTime()));
+        captured(display, what + "RGB " + width + "x" + height, new ZoneFrame(zx, zy, rgb, System.nanoTime()), isExternal);
     }
 
     /** An I420 frame: the Y plane, then the U and V planes at half resolution. BT.709, limited range. */
     public static void capturePlanar(ByteBuffer src, int width, int height) {
+        if (src == null) return;
         UUID display = uploading;
         if (display == null) {
             foreignUploads++;
@@ -185,14 +215,20 @@ public final class FrameCapture {
             skipped(display, "YUV " + width + "x" + height);
             return;
         }
+        int base = src.position();
+        int available = src.limit() - base;
         int cw = (width + 1) / 2, ch = (height + 1) / 2;
-        int uOffset = width * height, vOffset = uOffset + cw * ch;
-        if (src.capacity() < vOffset + cw * ch) {
-            skipped(display, "YUV " + width + "x" + height + " but the buffer holds only " + src.capacity() + " bytes");
+        long ySize = (long) width * height;
+        long cSize = (long) cw * ch;
+        long needed = ySize + 2 * cSize;
+        if (available < needed) {
+            skipped(display, "YUV " + width + "x" + height + " but the buffer holds only " + available + " bytes");
             return;
         }
         LumenConfig cfg = LumenConfig.get();
         if (!cfg.enabled) return;
+        int uOffset = base + (int) ySize;
+        int vOffset = uOffset + (int) cSize;
         int zx = cfg.zonesX, zy = cfg.zonesY;
         float[] rgb = new float[zx * zy * 3];
         for (int j = 0; j < zy; j++) {
@@ -203,10 +239,12 @@ public final class FrameCapture {
                 float r = 0, g = 0, b = 0;
                 for (int b2 = 0; b2 < sy; b2++) {
                     int y = y0 + (int) ((b2 + 0.5f) * (y1 - y0) / sy);
+                    int yRow = base + y * width;
+                    int cRow = (y >> 1) * cw;
                     for (int a = 0; a < sx; a++) {
                         int x = x0 + (int) ((a + 0.5f) * (x1 - x0) / sx);
-                        float luma = ((src.get(y * width + x) & 0xFF) / 255f - 0.0625f) * 1.164384f;
-                        int c = (y >> 1) * cw + (x >> 1);
+                        float luma = ((src.get(yRow + x) & 0xFF) / 255f - 0.0625f) * 1.164384f;
+                        int c = cRow + (x >> 1);
                         float u = (src.get(uOffset + c) & 0xFF) / 255f - 0.5f;
                         float v = (src.get(vOffset + c) & 0xFF) / 255f - 0.5f;
                         r += TO_LINEAR[toByte(luma + 1.792741f * v)];
@@ -221,7 +259,7 @@ public final class FrameCapture {
                 rgb[k + 2] = b * n;
             }
         }
-        captured(display, "YUV " + width + "x" + height, new ZoneFrame(zx, zy, rgb, System.nanoTime()));
+        captured(display, "YUV " + width + "x" + height, new ZoneFrame(zx, zy, rgb, System.nanoTime()), false);
     }
 
     private static int toByte(float c) {

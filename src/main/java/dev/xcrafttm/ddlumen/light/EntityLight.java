@@ -31,6 +31,7 @@ public final class EntityLight {
         double x, y, z;
         long tick = Long.MIN_VALUE;
         long frame = -1;
+        int topologyVersion = -1;
         final List<ScreenLight> lights = new ArrayList<>();
         final List<ScreenGeometry> geometries = new ArrayList<>();
         final List<double[]> weights = new ArrayList<>();
@@ -43,6 +44,12 @@ public final class EntityLight {
     private static final Map<Object, Integer> STATE_TINTS = new WeakHashMap<>();
     private static long tick, frame;
 
+    /** Render-thread scratch objects reused across entity weigh/ambient lookups. */
+    private static final BlockPos.MutableBlockPos SCRATCH_POS = new BlockPos.MutableBlockPos();
+    private static final BlockPos.MutableBlockPos AT_POS = new BlockPos.MutableBlockPos();
+    private static final double[] SCRATCH_NORMAL = new double[3];
+    private static SurfaceBuilder.Scratch scratch;
+
     private EntityLight() {
     }
 
@@ -53,11 +60,13 @@ public final class EntityLight {
 
     static void nextFrame() {
         frame++;
+        drawing = -1;
     }
 
     static void clear() {
         LIT.clear();
         STATE_TINTS.clear();
+        drawing = -1;
     }
 
     /** Block light level the displays give [entity] (0: none). */
@@ -87,13 +96,18 @@ public final class EntityLight {
     /** The tint of the living entity being drawn now (-1: none). */
     private static int drawing = -1;
 
-    /** A living entity starts drawing itself (body and layers) with [tint]. */
-    public static void beginTint(int tint) {
+    /**
+     * A living entity starts drawing itself (body and layers) with [tint]. Returns the previous tint so nested
+     * renders can restore it cleanly in {@link #endTint(int)}.
+     */
+    public static int beginTint(int tint) {
+        int prev = drawing;
         drawing = tint;
+        return prev;
     }
 
-    public static void endTint() {
-        drawing = -1;
+    public static void endTint(int previous) {
+        drawing = previous;
     }
 
     /** [color] (ARGB) tinted like the living entity being drawn now. */
@@ -159,8 +173,9 @@ public final class EntityLight {
         }
         // the block light level the game shows that bright (its curve: f / (4 - 3 f) for f = level / 15)
         lit.level = Math.min(15, (int) Math.ceil(15 * 4 * shown / (1 + 3 * shown)));
-        // the color, as strong as the displays' share of all the light there
-        float ambient = levelBrightness(levelOf(entity).getMaxLocalRawBrightness(entity.blockPosition()));
+        // sample ambient brightness at entity center (not feet, which can sit inside a slab/carpet with light 0)
+        AT_POS.set((int) Math.floor(x), (int) Math.floor(y), (int) Math.floor(z));
+        float ambient = levelBrightness(levelOf(entity).getMaxLocalRawBrightness(AT_POS));
         float share = shown / (shown + ambient);
         int tr = channel(r / peak, share), tg = channel(g / peak, share), tb = channel(b / peak, share);
         lit.tint = 0xFF000000 | tr << 16 | tg << 8 | tb;
@@ -179,16 +194,13 @@ public final class EntityLight {
 
     private static boolean stale(Lit lit, double x, double y, double z) {
         if (tick - lit.tick >= REFRESH_TICKS) return true;
+        if (lit.topologyVersion != ScreenLights.topologyVersion()) return true;
         double dx = x - lit.x, dy = y - lit.y, dz = z - lit.z;
         if (dx * dx + dy * dy + dz * dz > REFRESH_MOVE2) return true;
-        // a display moved, came or went
-        int n = 0;
-        for (ScreenLight light : ScreenLights.all()) {
-            int i = lit.lights.indexOf(light);
-            if (i >= 0 && lit.geometries.get(i) != light.geometry()) return true;
-            if (i >= 0) n++;
+        for (int i = 0; i < lit.lights.size(); i++) {
+            if (lit.geometries.get(i) != lit.lights.get(i).geometry()) return true;
         }
-        return n != lit.lights.size();
+        return false;
     }
 
     private static void weigh(Lit lit, Entity entity, LumenConfig cfg, double x, double y, double z) {
@@ -196,22 +208,31 @@ public final class EntityLight {
         lit.y = y;
         lit.z = z;
         lit.tick = tick;
+        lit.topologyVersion = ScreenLights.topologyVersion();
         lit.lights.clear();
         lit.geometries.clear();
         lit.weights.clear();
         Level level = levelOf(entity);
-        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-        SurfaceBuilder.BlockAt blocks = (bx, by, bz) -> level.getBlockState(pos.set(bx, by, bz));
-        BlockPos at = new BlockPos((int) Math.floor(x), (int) Math.floor(y), (int) Math.floor(z));
+        SurfaceBuilder.BlockAt blocks = (bx, by, bz) -> level.getBlockState(SCRATCH_POS.set(bx, by, bz));
+        AT_POS.set((int) Math.floor(x), (int) Math.floor(y), (int) Math.floor(z));
         for (ScreenLight light : ScreenLights.all()) {
             ScreenGeometry g = light.geometry();
-            if (g == null || !light.contains(at) || !g.inFront(x, y, z)) continue;
+            if (g == null || !light.contains(AT_POS) || !g.inFront(x, y, z)) continue;
+            int range = light.effectiveRange();
+            if (g.distanceToPicture(x, y, z) >= range) continue;
             int zx = light.zonesX(), zy = light.zonesY();
-            SurfaceBuilder.Scratch scratch = new SurfaceBuilder.Scratch(zx * zy);
+            int zones = zx * zy;
+            if (scratch == null || scratch.light.length != zones) scratch = new SurfaceBuilder.Scratch(zones);
             // the side of the entity that faces the picture
-            double[] n = {-g.nx(), -g.ny(), -g.nz()};
-            SurfaceBuilder.pointLight(blocks, g, g.zoneCenters(zx, zy), g.zoneCorners(zx, zy), zx, zy, cfg.range,
-                    cfg.shadows, x, y, z, n, scratch);
+            SCRATCH_NORMAL[0] = -g.nx();
+            SCRATCH_NORMAL[1] = -g.ny();
+            SCRATCH_NORMAL[2] = -g.nz();
+            // whole-zone form factors (no 4x4 subdivision needed for a single uniform entity tint)
+            SurfaceBuilder.pointLight(blocks, g, light.zoneCenters(), light.zoneCorners(), zx, zy, range,
+                    cfg.shadows, x, y, z, SCRATCH_NORMAL, scratch, false);
+            double sum = 0;
+            for (int k = 0; k < zones; k++) sum += scratch.light[k];
+            if (sum <= 1e-6) continue;
             lit.lights.add(light);
             lit.geometries.add(g);
             lit.weights.add(scratch.light.clone());

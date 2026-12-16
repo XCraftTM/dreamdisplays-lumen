@@ -3,6 +3,7 @@ package dev.xcrafttm.ddlumen.mixin;
 import dev.xcrafttm.ddlumen.light.EntityLight;
 import net.minecraft.client.Minecraft;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
@@ -14,6 +15,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Mixin(net.minecraft.client.renderer.ItemInHandRenderer.class)
 //#endif
 public abstract class HandTintMixin {
+    @Unique
+    private int ddlumen$prevTint = -1;
+
     //#if MC >= 26.2
     @Inject(method = "submitHandsWithItems", at = @At("HEAD"))
     //#else
@@ -21,7 +25,7 @@ public abstract class HandTintMixin {
     //#endif
     private void ddlumen$beginTint(CallbackInfo ci) {
         var player = Minecraft.getInstance().player;
-        if (player != null) EntityLight.beginTint(EntityLight.tint(player));
+        ddlumen$prevTint = EntityLight.beginTint(player != null ? EntityLight.tint(player) : -1);
     }
 
     //#if MC >= 26.2
@@ -30,6 +34,7 @@ public abstract class HandTintMixin {
     @Inject(method = "renderHandsWithItems", at = @At("RETURN"))
     //#endif
     private void ddlumen$endTint(CallbackInfo ci) {
-        EntityLight.endTint();
+        EntityLight.endTint(ddlumen$prevTint);
+        ddlumen$prevTint = -1;
     }
 }

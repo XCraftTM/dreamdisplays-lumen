@@ -1,6 +1,5 @@
 package dev.xcrafttm.ddlumen;
 
-import dev.xcrafttm.ddlumen.Texts;
 import net.minecraft.network.chat.MutableComponent;
 //#if MC < 1.19
 import net.minecraft.network.chat.TextComponent;

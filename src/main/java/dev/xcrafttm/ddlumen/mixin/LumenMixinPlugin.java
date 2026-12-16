@@ -12,7 +12,12 @@ import java.util.Set;
 public final class LumenMixinPlugin implements IMixinConfigPlugin {
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
-        return !mixinClassName.endsWith(".IrisFinalPassMixin") || FabricLoader.getInstance().isModLoaded("iris");
+        if (!mixinClassName.endsWith(".IrisFinalPassMixin")) return true;
+        //#if MC >= 1.21.11
+        return FabricLoader.getInstance().isModLoaded("iris");
+        //#else
+        return false;
+        //#endif
     }
 
     @Override

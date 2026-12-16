@@ -1,13 +1,14 @@
 package dev.xcrafttm.ddlumen;
 
-import dev.xcrafttm.ddlumen.Clamp;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import net.fabricmc.loader.api.FabricLoader;
 
 import java.io.IOException;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -17,7 +18,7 @@ public final class LumenConfig {
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private static final Path FILE = FabricLoader.getInstance().getConfigDir().resolve("ddlumen.json");
 
-    private static LumenConfig current = new LumenConfig();
+    private static volatile LumenConfig current = new LumenConfig();
     private static boolean dirty;
 
     /**
@@ -67,15 +68,15 @@ public final class LumenConfig {
      * lights the room, and vanilla's warm block light tint would pull its colors toward orange.
      */
     public String blockLight = "shaders";
-    /** How bright the block light gets. */
-    public float blockLightStrength = 5.0f;
+    /** How bright the block light gets (read from LambDynamicLights worker threads). */
+    public volatile float blockLightStrength = 5.0f;
     /**
      * Shortest time between block light updates, in milliseconds. Each update rebuilds the chunk sections around the
      * display, so it cannot follow every video frame without costing frame rate.
      */
-    public int blockLightIntervalMs = 100;
-    /** Highest block light level a display gives. */
-    public int blockLightMax = 13;
+    public volatile int blockLightIntervalMs = 100;
+    /** Highest block light level a display gives (read from LambDynamicLights worker threads). */
+    public volatile int blockLightMax = 13;
 
     /**
      * Colored light while a shader pack is active. Packs render deferred: what is drawn before their lighting counts
@@ -121,11 +122,13 @@ public final class LumenConfig {
     }
 
     private static float perDisplay(Map<String, Float> map, UUID display) {
+        if (map.isEmpty()) return 1f;
         Float v = map.get(display.toString());
         return v == null ? 1f : v;
     }
 
     private static void setPerDisplay(Map<String, Float> map, UUID display, float value) {
+        if (!Float.isFinite(value)) value = 1f;
         value = Clamp.of(value, 0f, 2f);
         if (Math.abs(value - 1f) < 0.001f) map.remove(display.toString());
         else map.put(display.toString(), value);
@@ -145,26 +148,38 @@ public final class LumenConfig {
 
     public static void load() {
         LumenConfig loaded = null;
-        if (Files.exists(FILE)) {
+        boolean fileExists = Files.exists(FILE);
+        boolean parseFailed = false;
+        if (fileExists) {
             try {
                 loaded = GSON.fromJson(Files.readString(FILE), LumenConfig.class);
             } catch (IOException | RuntimeException e) {
-                DdLumen.LOGGER.warn("Could not read {}, using the defaults: {}", FILE, e.toString());
+                parseFailed = true;
+                DdLumen.LOGGER.warn("Could not read {}, keeping the file untouched and using defaults: {}", FILE, e.toString());
             }
         }
         if (loaded == null) {
             loaded = new LumenConfig();
             loaded.configVersion = CURRENT_VERSION;
         }
+        boolean upgraded = loaded.configVersion < CURRENT_VERSION;
         current = loaded.upgraded().sanitized();
-        save();
+        if (!parseFailed && (!fileExists || upgraded)) save();
     }
 
     public static void save() {
         try {
-            Files.createDirectories(FILE.getParent());
-            Files.writeString(FILE, GSON.toJson(current));
-        } catch (IOException e) {
+            Path dir = FILE.getParent();
+            Files.createDirectories(dir);
+            String json = GSON.toJson(current);
+            Path tmp = dir.resolve(FILE.getFileName() + ".tmp");
+            Files.writeString(tmp, json);
+            try {
+                Files.move(tmp, FILE, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(tmp, FILE, StandardCopyOption.REPLACE_EXISTING);
+            }
+        } catch (IOException | RuntimeException e) {
             DdLumen.LOGGER.warn("Could not write {}: {}", FILE, e.toString());
         }
     }
@@ -191,30 +206,37 @@ public final class LumenConfig {
     }
 
     private LumenConfig sanitized() {
-        intensity = clamp(intensity, 0f, 16f);
-        intensityWithShaders = clamp(intensityWithShaders, 0f, 16f);
-        loadingLight = clamp(loadingLight, 0f, 4f);
+        LumenConfig defaults = new LumenConfig();
+        intensity = clamp(intensity, 0f, 16f, defaults.intensity);
+        intensityWithShaders = clamp(intensityWithShaders, 0f, 16f, defaults.intensityWithShaders);
+        loadingLight = clamp(loadingLight, 0f, 4f, defaults.loadingLight);
         range = Clamp.of(range, 2, 48);
         zonesX = Clamp.of(zonesX, 1, 8);
         zonesY = Clamp.of(zonesY, 1, 8);
         smoothingMs = Clamp.of(smoothingMs, 0, 2000);
         maxDistance = Clamp.of(maxDistance, 8, 512);
         maxFaces = Clamp.of(maxFaces, 1000, 400000);
-        blockLightStrength = clamp(blockLightStrength, 0f, 100f);
+        blockLightStrength = clamp(blockLightStrength, 0f, 100f, defaults.blockLightStrength);
         blockLightMax = Clamp.of(blockLightMax, 0, 15);
-        if (irisProgram == null) irisProgram = "NONE";
-        if (displayLight == null) displayLight = new HashMap<>();
-        displayLight.replaceAll((id, v) -> v == null || v.isNaN() ? 1f : Clamp.of(v, 0f, 2f));
-        if (displayColor == null) displayColor = new HashMap<>();
-        displayColor.replaceAll((id, v) -> v == null || v.isNaN() ? 1f : Clamp.of(v, 0f, 2f));
-        colorSaturation = clamp(colorSaturation, 0f, 4f);
+        if (irisProgram == null || irisProgram.isBlank()) irisProgram = "NONE";
+        displayLight = sanitizePerDisplay(displayLight);
+        displayColor = sanitizePerDisplay(displayColor);
+        colorSaturation = clamp(colorSaturation, 0f, 4f, defaults.colorSaturation);
         riseMs = Clamp.of(riseMs, 0, 2000);
         blockLightIntervalMs = Clamp.of(blockLightIntervalMs, 20, 2000);
         if (!"always".equals(blockLight) && !"off".equals(blockLight)) blockLight = "shaders";
         return this;
     }
 
-    private static float clamp(float v, float min, float max) {
-        return Float.isNaN(v) ? min : Clamp.of(v, min, max);
+    private static Map<String, Float> sanitizePerDisplay(Map<String, Float> map) {
+        if (map == null) return new HashMap<>();
+        map.entrySet().removeIf(e -> e.getKey() == null || e.getValue() == null || !Float.isFinite(e.getValue())
+                || Math.abs(Clamp.of(e.getValue(), 0f, 2f) - 1f) < 0.001f);
+        map.replaceAll((id, v) -> Clamp.of(v, 0f, 2f));
+        return map;
+    }
+
+    private static float clamp(float v, float min, float max, float fallback) {
+        return Float.isFinite(v) ? Clamp.of(v, min, max) : fallback;
     }
 }

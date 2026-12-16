@@ -1,6 +1,5 @@
 package dev.xcrafttm.ddlumen.light;
 
-import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.state.BlockState;
 
 /**
@@ -21,13 +20,9 @@ public final class LitSurface {
     public final float[] weights;
     /** Tint per face (0xRRGGBB), white unless the block is tinted (grass, leaves, water-logged ...). */
     public final int[] tints;
-    /** Tint layer per face, -1 when untinted, and where to look it up. */
-    final int[] tintIndex;
-    final long[] tintPos;
-    final BlockState[] tintState;
 
     LitSurface(int originX, int originY, int originZ, int zones, int quads, float[] positions, float[] uvs,
-               float[] weights, int[] tintIndex, long[] tintPos, BlockState[] tintState) {
+               float[] weights) {
         this.originX = originX;
         this.originY = originY;
         this.originZ = originZ;
@@ -36,22 +31,17 @@ public final class LitSurface {
         this.positions = positions;
         this.uvs = uvs;
         this.weights = weights;
-        this.tintIndex = tintIndex;
-        this.tintPos = tintPos;
-        this.tintState = tintState;
         this.tints = new int[quads];
         java.util.Arrays.fill(this.tints, 0xFFFFFF);
     }
 
-    static final LitSurface EMPTY = new LitSurface(0, 0, 0, 1, 0, new float[0], new float[0], new float[0],
-            new int[0], new long[0], new BlockState[0]);
+    static final LitSurface EMPTY = new LitSurface(0, 0, 0, 1, 0, new float[0], new float[0], new float[0]);
 
-    boolean needsTints() {
-        for (int t : tintIndex) if (t >= 0) return true;
-        return false;
-    }
-
-    BlockPos tintPos(int quad) {
-        return BlockPos.of(tintPos[quad]);
+    /** Temporary result of {@link SurfaceBuilder#build} carrying tint lookup data until applied on the client thread. */
+    record Built(LitSurface surface, int[] tintIndex, long[] tintPos, BlockState[] tintState) {
+        boolean needsTints() {
+            for (int t : tintIndex) if (t >= 0) return true;
+            return false;
+        }
     }
 }

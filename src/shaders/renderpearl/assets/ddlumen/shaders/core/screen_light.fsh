@@ -27,6 +27,10 @@ vec4 calculateFinalColor(vec4 color) {
 }
 
 void main() {
+    // Additive light does not attenuate transmittance behind it
+    #if defined(OIT_TRANSMITTANCE) && defined(OIT_ADDITIVE)
+    discard;
+    #endif
     vec4 albedo = texture(Sampler0, texCoord0);
     if (albedo.a < 0.1) {
         discard;
@@ -36,7 +40,10 @@ void main() {
     vec3 light = albedo.rgb * vertexColor.rgb * (vertexColor.a * HEADROOM);
     vec4 color = vec4(light * (1.0 - fog), 1.0) * ColorModulator;
     #ifdef OIT_ALPHA_ONLY
-    executeAlphaOnlyPhase(gl_FragCoord.z, color.a);
+    // Keep alpha below OIT_FULLY_OPAQUE_ALPHA (0.99) so additive light never writes opaque depth
+    // and never culls other displays' light or translucent blocks behind it.
+    float oitAlpha = dot(color.rgb, vec3(1.0)) > 0.0001 ? 0.5 : 0.0;
+    executeAlphaOnlyPhase(gl_FragCoord.z, oitAlpha);
     #else
     fragColor = calculateFinalColor(color);
     #endif

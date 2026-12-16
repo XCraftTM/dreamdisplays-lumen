@@ -13,20 +13,19 @@
   "license": "All-Rights-Reserved",
   "environment": "client",
   "entrypoints": {
-    "client": ["dev.xcrafttm.ddlumen.DdLumen"],
-    "lambdynlights:initializer": ["dev.xcrafttm.ddlumen.compat.LdlEntrypoint"]
+    "client": ["dev.xcrafttm.ddlumen.DdLumen"]${ldlEntrypoint}
   },
   "mixins": ["ddlumen.mixins.json"],
   ${accessWidener}
   "depends": {
-    "fabricloader": ">=0.19.5",
+    "fabricloader": ">=0.20.1",
     "minecraft": "${minecraft}",
     "java": ">=${java}",
     "fabric-api": "*",
     "dreamdisplays": ">=1.10.12"
   },
   "suggests": {
-    "lambdynlights": ">=4.13.0",
+    "lambdynlights": "*",
     "iris": "*"
   }
 }

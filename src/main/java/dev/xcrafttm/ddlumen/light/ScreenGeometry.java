@@ -34,7 +34,7 @@ public record ScreenGeometry(
             case SOUTH -> { nz = 1; ux = 1; cz = maxZ + 1; }
             case EAST -> { nx = 1; uz = -1; cx = maxX + 1; }
             case WEST -> { nx = -1; uz = 1; cx = minX; }
-            case UP -> { ny = 1; ux = 1; vy = 0; vz = 1; cy = maxY + 1; }
+            case UP -> { ny = 1; ux = 1; vy = 0; vz = -1; cy = maxY + 1; }
             case DOWN -> { ny = -1; ux = 1; vy = 0; vz = 1; cy = minY; }
         }
         return new ScreenGeometry(minX, minY, minZ, width, height, facing, cx, cy, cz, nx, ny, nz, ux, uy, uz, vx, vy, vz);
@@ -73,14 +73,19 @@ public record ScreenGeometry(
             double t0 = (0.5 - (double) j / zonesY) * height, t1 = (0.5 - (j + 1.0) / zonesY) * height;
             for (int i = 0; i < zonesX; i++) {
                 double s0 = ((double) i / zonesX - 0.5) * width, s1 = ((i + 1.0) / zonesX - 0.5) * width;
-                double[][] st = {{s0, t0}, {s1, t0}, {s1, t1}, {s0, t1}};
                 int k = (j * zonesX + i) * 12;
-                for (int c = 0; c < 4; c++) {
-                    double s = st[c][0], t = st[c][1];
-                    out[k + c * 3] = cx + ux * s + vx * t;
-                    out[k + c * 3 + 1] = cy + uy * s + vy * t;
-                    out[k + c * 3 + 2] = cz + uz * s + vz * t;
-                }
+                out[k] = cx + ux * s0 + vx * t0;
+                out[k + 1] = cy + uy * s0 + vy * t0;
+                out[k + 2] = cz + uz * s0 + vz * t0;
+                out[k + 3] = cx + ux * s1 + vx * t0;
+                out[k + 4] = cy + uy * s1 + vy * t0;
+                out[k + 5] = cz + uz * s1 + vz * t0;
+                out[k + 6] = cx + ux * s1 + vx * t1;
+                out[k + 7] = cy + uy * s1 + vy * t1;
+                out[k + 8] = cz + uz * s1 + vz * t1;
+                out[k + 9] = cx + ux * s0 + vx * t1;
+                out[k + 10] = cy + uy * s0 + vy * t1;
+                out[k + 11] = cz + uz * s0 + vz * t1;
             }
         }
         return out;
@@ -119,6 +124,22 @@ public record ScreenGeometry(
     /** True when the point is in front of the picture's plane. */
     public boolean inFront(double x, double y, double z) {
         return (x - cx) * nx + (y - cy) * ny + (z - cz) * nz > 0;
+    }
+
+    /** Signed distance from the picture's plane (positive in front). */
+    public double signedDistance(double x, double y, double z) {
+        return (x - cx) * nx + (y - cy) * ny + (z - cz) * nz;
+    }
+
+    /** The four outer corners of the whole picture (12 values: x, y, z per corner). */
+    public double[] corners() {
+        double hu = width / 2.0, hv = height / 2.0;
+        return new double[]{
+                cx - ux * hu + vx * hv, cy - uy * hu + vy * hv, cz - uz * hu + vz * hv,
+                cx + ux * hu + vx * hv, cy + uy * hu + vy * hv, cz + uz * hu + vz * hv,
+                cx + ux * hu - vx * hv, cy + uy * hu - vy * hv, cz + uz * hu - vz * hv,
+                cx - ux * hu - vx * hv, cy - uy * hu - vy * hv, cz - uz * hu - vz * hv
+        };
     }
 
     private static int floorMin(double[] v) {

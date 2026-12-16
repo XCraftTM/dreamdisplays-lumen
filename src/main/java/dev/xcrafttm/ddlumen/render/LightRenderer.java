@@ -69,6 +69,15 @@ public final class LightRenderer {
 
     /** Faces drawn and displays submitted in the last frame (for /ddlumen status and tests). */
     public static volatile int lastFaces, lastSubmits;
+    private static int frameFaces;
+
+    /** Render-thread scratch arrays reused across emit calls. */
+    private static final float[] SCRATCH_RGB = new float[12];
+    private static final float[] SCRATCH_POS = new float[12];
+    //#if MC >= 1.21.11
+    private static final org.joml.Vector3f SCRATCH_TRANS = new org.joml.Vector3f();
+    private static final float[] SCRATCH_ORIGIN = new float[3];
+    //#endif
 
     private LightRenderer() {
     }
@@ -79,12 +88,23 @@ public final class LightRenderer {
 
     /** Moves the lights along, then calls [draw] for each lit display with its light at the mode's strength. */
     private static void eachLit(LitDraw draw) {
-        ScreenLights.frame();
-        LumenConfig cfg = LumenConfig.get();
-        lastSubmits = 0;
-        if (!cfg.enabled || !cfg.coloredLight) return;
         boolean shaders = IrisCompat.isShaderPackInUse();
-        if (shaders && (!cfg.coloredLightWithShaders || IrisCompat.isRenderingShadowPass())) return;
+        if (shaders && IrisCompat.isRenderingShadowPass()) return;
+        ScreenLights.frame();
+        lastFaces = frameFaces;
+        frameFaces = 0;
+        lastSubmits = 0;
+        //#if MC >= 1.21.11
+        PostShaderLight.beginFrame();
+        //#endif
+        LumenConfig cfg = LumenConfig.get();
+        if (!cfg.enabled || !cfg.coloredLight) return;
+        //#if MC >= 1.21.11
+        if (shaders && !cfg.coloredLightWithShaders) return;
+        //#else
+        // before 1.21.11 there is no post-shader pass
+        if (shaders) return;
+        //#endif
         float intensity = shaders ? cfg.intensityWithShaders : cfg.intensity;
 
         for (ScreenLight light : ScreenLights.all()) {
@@ -103,14 +123,17 @@ public final class LightRenderer {
     public static void submit(SubmitNodeCollector collector, PoseStack poseStack, Vec3 camera) {
         eachLit((surface, radiance, shaders) -> {
             poseStack.pushPose();
-            poseStack.translate(surface.originX - camera.x, surface.originY - camera.y, surface.originZ - camera.z);
-            if (shaders && !IrisCompat.programAssigned()) {
-                PostShaderLight.queue(surface, radiance, poseStack.last().copy());
-            } else {
-                collector.submitCustomGeometry(poseStack, RENDER_TYPE,
-                        (pose, buffer) -> emit(surface, radiance, shaders, pose, buffer, 0f));
+            try {
+                poseStack.translate(surface.originX - camera.x, surface.originY - camera.y, surface.originZ - camera.z);
+                if (shaders && !IrisCompat.programAssigned()) {
+                    PostShaderLight.queue(surface, radiance, poseStack.last().copy());
+                } else {
+                    collector.submitCustomGeometry(poseStack, RENDER_TYPE,
+                            (pose, buffer) -> emit(surface, radiance, shaders, pose, buffer, 0f));
+                }
+            } finally {
+                poseStack.popPose();
             }
-            poseStack.popPose();
         });
     }
     //#else
@@ -125,14 +148,16 @@ public final class LightRenderer {
         PoseStack poseStack = levelPoseStack;
         //#endif
         eachLit((surface, radiance, shaders) -> {
-            // a shader pack would shade the faces as a surface; there is no pass after the pack here yet
-            if (shaders) return;
             poseStack.pushPose();
-            poseStack.translate(surface.originX - camera.x, surface.originY - camera.y, surface.originZ - camera.z);
-            emit(surface, radiance, true, poseStack.last(), consumers.getBuffer(RENDER_TYPE), 0f);
-            poseStack.popPose();
+            try {
+                poseStack.translate(surface.originX - camera.x, surface.originY - camera.y, surface.originZ - camera.z);
+                emit(surface, radiance, true, poseStack.last(), consumers.getBuffer(RENDER_TYPE), 0f);
+            } finally {
+                poseStack.popPose();
+            }
         });
         if (consumers instanceof MultiBufferSource.BufferSource source) source.endBatch(RENDER_TYPE);
+        lastFaces = frameFaces;
     }
     //#endif
 
@@ -147,12 +172,18 @@ public final class LightRenderer {
         int zones = s.zones;
         if (radiance.length != zones * 3) return;
         float[] p = s.positions, uv = s.uvs, w = s.weights;
-        float[] rgb = new float[12];
-        float[] pos = new float[12];
+        float[] rgb = SCRATCH_RGB;
+        float[] pos = SCRATCH_POS;
         // the post-shader pass only exists from 1.21.11 (JOML poses)
         //#if MC >= 1.21.11
-        org.joml.Vector3f t = depthSlack > 0 ? pose.pose().getTranslation(new org.joml.Vector3f()) : null;
-        float[] origin = t == null ? null : new float[]{t.x, t.y, t.z};
+        float[] origin = null;
+        if (depthSlack > 0) {
+            pose.pose().getTranslation(SCRATCH_TRANS);
+            SCRATCH_ORIGIN[0] = SCRATCH_TRANS.x;
+            SCRATCH_ORIGIN[1] = SCRATCH_TRANS.y;
+            SCRATCH_ORIGIN[2] = SCRATCH_TRANS.z;
+            origin = SCRATCH_ORIGIN;
+        }
         //#else
         float[] origin = null;
         //#endif
@@ -174,53 +205,64 @@ public final class LightRenderer {
                 rgb[v * 3 + 2] = b;
                 max = Math.max(max, Math.max(r, Math.max(g, b)));
             }
-            if (max < MIN_LIGHT) continue;
+            if (max <= MIN_LIGHT) continue;
+
+            int tint = s.tints[q];
+            float tr = ((tint >> 16) & 0xFF) / 255f, tg = ((tint >> 8) & 0xFF) / 255f, tb = (tint & 0xFF) / 255f;
+            // Compute post-tint shown RGB for all 4 vertices first so we can use one constant headroom alpha
+            // across the quad (eliminates quadratic rgb*a interpolation blowup and dark-tail cutoff).
+            float quadMax = 0f;
+            for (int v = 0; v < 4; v++) {
+                float r = rgb[v * 3] * tr, g = rgb[v * 3 + 1] * tg, b = rgb[v * 3 + 2] * tb;
+                float peak = Math.max(r, Math.max(g, b));
+                float shownScale = peak > MIN_LIGHT ? shown(peak) / peak : 0f;
+                r *= shownScale;
+                g *= shownScale;
+                b *= shownScale;
+                rgb[v * 3] = r;
+                rgb[v * 3 + 1] = g;
+                rgb[v * 3 + 2] = b;
+                quadMax = Math.max(quadMax, Math.max(r, Math.max(g, b)));
+            }
+            if (quadMax <= 0f) continue;
             drawn++;
 
             System.arraycopy(p, q * 12, pos, 0, 12);
             if (origin != null) pullTowardCamera(pos, origin, depthSlack);
 
-            int tint = s.tints[q];
-            float tr = ((tint >> 16) & 0xFF) / 255f, tg = ((tint >> 8) & 0xFF) / 255f, tb = (tint & 0xFF) / 255f;
+            float a = 1f, scale = 1f;
+            if (!plainColor) {
+                // Floor at 64/255 (= 1/HEADROOM) so quadMax <= 1.0 gets full 8-bit RGB precision
+                int aByte = Math.max(64, Math.min(255, (int) Math.ceil(quadMax / HEADROOM * 255f)));
+                a = aByte / 255f;
+                scale = 1f / (a * HEADROOM);
+            }
             for (int v = 0; v < 4; v++) {
-                // the frame holds gamma-encoded colors: in the dark, adding E of linear light shows as about sqrt(E).
-                // The strongest channel decides how much is shown and the others keep their share, so colors stay
-                // as saturated as in the picture (a square root per channel would wash them out).
-                float r = rgb[v * 3] * tr, g = rgb[v * 3 + 1] * tg, b = rgb[v * 3 + 2] * tb;
-                float peak = Math.max(r, Math.max(g, b));
-                float shownScale = peak > 0 ? shown(peak) / peak : 0f;
-                r *= shownScale;
-                g *= shownScale;
-                b *= shownScale;
-                float a = 1f, scale = 1f;
-                if (!plainColor) {
-                    float m = Math.max(r, Math.max(g, b));
-                    a = Math.min(1f, m / HEADROOM);
-                    scale = m > 0 ? 1f / (a * HEADROOM) : 0f;
-                }
                 int ui = (q * 4 + v) * 2;
                 vertex(buffer, pose, pos[v * 3], pos[v * 3 + 1], pos[v * 3 + 2], uv[ui], uv[ui + 1],
-                        Math.min(1f, r * scale), Math.min(1f, g * scale), Math.min(1f, b * scale), a);
+                        Math.min(1f, rgb[v * 3] * scale), Math.min(1f, rgb[v * 3 + 1] * scale),
+                        Math.min(1f, rgb[v * 3 + 2] * scale), a);
             }
         }
-        lastFaces = drawn;
+        frameFaces += drawn;
+        lastFaces = frameFaces;
     }
 
     /** Moves the four corners of a quad (local coordinates, [origin] = local origin relative to the camera). */
     private static void pullTowardCamera(float[] pos, float[] origin, float slack) {
-        // the face's normal from two edges (sign does not matter)
-        float ax = pos[3] - pos[0], ay = pos[4] - pos[1], az = pos[5] - pos[2];
-        float bx = pos[9] - pos[0], by = pos[10] - pos[1], bz = pos[11] - pos[2];
+        // the face's normal from its diagonals (handles degenerate triangular quads cleanly)
+        float ax = pos[6] - pos[0], ay = pos[7] - pos[1], az = pos[8] - pos[2];
+        float bx = pos[9] - pos[3], by = pos[10] - pos[4], bz = pos[11] - pos[5];
         float nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
         float nl = (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
-        if (nl == 0) return;
+        if (nl < 1e-6f) return;
         for (int v = 0; v < 4; v++) {
             float cx = pos[v * 3] + origin[0], cy = pos[v * 3 + 1] + origin[1], cz = pos[v * 3 + 2] + origin[2];
             float d = (float) Math.sqrt(cx * cx + cy * cy + cz * cz);
             if (d < 1e-3f) continue;
             // along the ray, a shift by [slack] across a surface seen at angle a changes the depth by d * slack * tan(a)
-            float cos = Math.max(0.05f, Math.abs(nx * cx + ny * cy + nz * cz) / (nl * d));
-            float tan = (float) Math.sqrt(1 - cos * cos) / cos;
+            float cos = Math.min(1f, Math.max(0.05f, Math.abs(nx * cx + ny * cy + nz * cz) / (nl * d)));
+            float tan = (float) Math.sqrt(Math.max(0f, 1f - cos * cos)) / cos;
             float pull = Math.min(d * slack * tan + d * 0.0005f, Math.min(0.5f * d, MAX_PULL));
             float k = pull / d;
             pos[v * 3] -= cx * k;
@@ -240,6 +282,6 @@ public final class LightRenderer {
 
     /** How bright [light] (linear) looks added to a dark surface. */
     public static float shown(float light) {
-        return Math.max(0f, (float) Math.sqrt(light) - MIN_SHOWN);
+        return light <= MIN_LIGHT ? 0f : Math.max(0f, (float) Math.sqrt(light) - MIN_SHOWN);
     }
 }

@@ -15,6 +15,7 @@ import net.minecraft.network.chat.Component;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 
 import java.util.ArrayList;
@@ -44,9 +45,9 @@ public abstract class DisplayMenuMixin extends UiScreenBase {
     private List<SettingsSection.Row> ddlumen$addLightRows(List<SettingsSection.Row> rows) {
         UUID id = displayScreen.getUuid();
         LumenConfig cfg = LumenConfig.get();
-        SettingsSection.Row light = ddlumen$row("ddlumen.menu.light", cfg.displayLight(id),
+        SettingsSection.Row light = ddlumen$row("ddlumen.menu.light", cfg.displayLight(id), true,
                 value -> LumenConfig.get().setDisplayLight(id, value));
-        SettingsSection.Row color = ddlumen$row("ddlumen.menu.color", cfg.displayColor(id),
+        SettingsSection.Row color = ddlumen$row("ddlumen.menu.color", cfg.displayColor(id), false,
                 value -> LumenConfig.get().setDisplayColor(id, value));
 
         List<SettingsSection.Row> out = new ArrayList<>(rows);
@@ -61,10 +62,11 @@ public abstract class DisplayMenuMixin extends UiScreenBase {
     }
 
     /** A row with Dream Displays' slider (0–200 %, 100 % in the middle) and reset button, under [key]. */
-    private SettingsSection.Row ddlumen$row(String key, float initial, Consumer<Float> set) {
+    @Unique
+    private SettingsSection.Row ddlumen$row(String key, float initial, boolean zeroIsOff, Consumer<Float> set) {
         ValueSlider slider = addUi(new ValueSlider(
                 initial / SCALE,
-                value -> percent(value),
+                value -> ddlumen$percent(value, zeroIsOff),
                 true,
                 0.025,
                 value -> {
@@ -83,11 +85,12 @@ public abstract class DisplayMenuMixin extends UiScreenBase {
                 Texts.translatable(key + ".tooltip.title").withStyle(s -> s.withColor(ChatFormatting.WHITE).withBold(true)),
                 Texts.translatable(key + ".tooltip.body").withStyle(ChatFormatting.GRAY),
                 Texts.literal(""),
-                Texts.translatable(key + ".tooltip.value", percent(slider.getValue())).withStyle(ChatFormatting.GOLD)));
+                Texts.translatable(key + ".tooltip.value", ddlumen$percent(slider.getValue(), zeroIsOff)).withStyle(ChatFormatting.GOLD)));
     }
 
-    private static Component percent(double sliderValue) {
+    @Unique
+    private static Component ddlumen$percent(double sliderValue, boolean zeroIsOff) {
         int pct = (int) Math.round(sliderValue * SCALE * 100);
-        return pct == 0 ? Texts.translatable("ddlumen.menu.light.off") : Texts.literal(pct + "%");
+        return pct == 0 && zeroIsOff ? Texts.translatable("ddlumen.menu.light.off") : Texts.literal(pct + "%");
     }
 }

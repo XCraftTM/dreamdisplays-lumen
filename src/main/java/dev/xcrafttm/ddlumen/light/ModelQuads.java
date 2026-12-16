@@ -1,7 +1,7 @@
 package dev.xcrafttm.ddlumen.light;
 
 import net.minecraft.client.Minecraft;
-//#if MC >= 1.21.5
+//#if MC >= 1.21.11
 import net.minecraft.client.model.geom.builders.UVPair;
 //#endif
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -12,7 +12,7 @@ import net.minecraft.client.renderer.block.dispatch.BlockStateModel;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModelPart;
 import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
 import net.minecraft.client.resources.model.geometry.BakedQuad;
-//#elif MC >= 1.21.5
+//#elif MC >= 1.21.11
 import net.minecraft.client.renderer.ItemBlockRenderTypes;
 import net.minecraft.client.renderer.block.BlockModelShaper;
 import net.minecraft.client.renderer.block.model.BakedQuad;
@@ -34,11 +34,11 @@ import net.minecraft.util.RandomSource;
 import java.util.Random;
 //#endif
 import net.minecraft.world.level.block.state.BlockState;
-//#if MC >= 1.21.5
+//#if MC >= 1.21.11
 import org.joml.Vector3fc;
 //#endif
 
-//#if MC >= 1.21.5
+//#if MC >= 1.21.11
 import java.util.ArrayList;
 //#endif
 import java.util.List;
@@ -54,6 +54,17 @@ final class ModelQuads {
     /** Receives one face: corners x, y, z (12 values), u, v (8 values), tint layer (-1 = none), facing. */
     interface Sink {
         void quad(float[] corners, float[] uvs, int tintIndex, Direction facing);
+    }
+
+    /** Reusable working buffers for {@link #collect}, one per build. */
+    static final class Buffers {
+        final float[] corners = new float[12];
+        final float[] uvs = new float[8];
+        //#if MC >= 26.1
+        final List<BlockStateModelPart> parts = new ArrayList<>(4);
+        //#elif MC >= 1.21.11
+        final List<BlockModelPart> parts = new ArrayList<>(4);
+        //#endif
     }
 
     private ModelQuads() {
@@ -74,31 +85,35 @@ final class ModelQuads {
      */
     //#if MC >= 1.19
     static void collect(Object models, BlockState state, BlockPos pos, RandomSource random, Predicate<Direction> culled,
-                        Sink sink) {
+                        Buffers buf, Sink sink) {
     //#else
     static void collect(Object models, BlockState state, BlockPos pos, Random random, Predicate<Direction> culled,
-                        Sink sink) {
+                        Buffers buf, Sink sink) {
     //#endif
-        float[] corners = new float[12], uvs = new float[8];
-        //#if MC >= 1.21.5
+        float[] corners = buf.corners, uvs = buf.uvs;
+        //#if MC >= 1.21.11
         random.setSeed(state.getSeed(pos));
         //#if MC >= 26.1
         BlockStateModel model = ((BlockStateModelSet) models).get(state);
-        List<BlockStateModelPart> parts = new ArrayList<>();
-        model.collectParts(random, parts);
-        for (BlockStateModelPart part : parts) {
+        buf.parts.clear();
+        model.collectParts(random, buf.parts);
+        for (int pi = 0, pn = buf.parts.size(); pi < pn; pi++) {
+            BlockStateModelPart part = buf.parts.get(pi);
         //#else
         if (ItemBlockRenderTypes.getChunkRenderType(state) == ChunkSectionLayer.TRANSLUCENT) return;
         BlockStateModel model = ((BlockModelShaper) models).getBlockModel(state);
-        List<BlockModelPart> parts = new ArrayList<>();
-        model.collectParts(random, parts);
-        for (BlockModelPart part : parts) {
+        buf.parts.clear();
+        model.collectParts(random, buf.parts);
+        for (int pi = 0, pn = buf.parts.size(); pi < pn; pi++) {
+            BlockModelPart part = buf.parts.get(pi);
         //#endif
             for (int d = 0; d <= DIRECTIONS.length; d++) {
                 Direction cull = d < DIRECTIONS.length ? DIRECTIONS[d] : null;
+                if (cull != null && !culled.test(cull)) continue;
                 List<BakedQuad> quads = part.getQuads(cull);
-                if (quads.isEmpty() || (cull != null && !culled.test(cull))) continue;
-                for (BakedQuad quad : quads) {
+                if (quads.isEmpty()) continue;
+                for (int qi = 0, qn = quads.size(); qi < qn; qi++) {
+                    BakedQuad quad = quads.get(qi);
                     //#if MC >= 26.1
                     if (quad.materialInfo().layer() == ChunkSectionLayer.TRANSLUCENT) continue;
                     int tint = quad.materialInfo().tintIndex();
@@ -123,13 +138,16 @@ final class ModelQuads {
         BakedModel model = ((BlockModelShaper) models).getBlockModel(state);
         for (int d = 0; d <= DIRECTIONS.length; d++) {
             Direction cull = d < DIRECTIONS.length ? DIRECTIONS[d] : null;
+            if (cull != null && !culled.test(cull)) continue;
             random.setSeed(state.getSeed(pos));
             List<BakedQuad> quads = model.getQuads(state, cull, random);
-            if (quads.isEmpty() || (cull != null && !culled.test(cull))) continue;
-            for (BakedQuad quad : quads) {
+            if (quads.isEmpty()) continue;
+            for (int qi = 0, qn = quads.size(); qi < qn; qi++) {
+                BakedQuad quad = quads.get(qi);
                 // the block vertex format: x, y, z (floats), color, u, v (floats), light, normal: 8 ints a corner
                 int[] data = quad.getVertices();
                 int stride = data.length / 4;
+                if (stride < 6) continue;
                 for (int v = 0; v < 4; v++) {
                     int o = v * stride;
                     corners[v * 3] = Float.intBitsToFloat(data[o]);

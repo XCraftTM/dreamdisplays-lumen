@@ -2,6 +2,7 @@ package dev.xcrafttm.ddlumen.render;
 
 //#if MC >= 1.21.11
 
+import com.mojang.blaze3d.ProjectionType;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.ByteBufferBuilder;
@@ -44,7 +45,6 @@ import dev.xcrafttm.ddlumen.DdLumen;
 import dev.xcrafttm.ddlumen.compat.IrisCompat;
 import dev.xcrafttm.ddlumen.light.LitSurface;
 import net.minecraft.client.Minecraft;
-import com.mojang.blaze3d.ProjectionType;
 import net.minecraft.client.renderer.texture.TextureAtlas;
 import org.joml.Matrix4f;
 
@@ -64,8 +64,10 @@ public final class PostShaderLight {
     private static Matrix4f modelView;
     private static GpuBufferSlice projection;
     private static ProjectionType projectionType;
+    private static GpuBufferSlice fog;
     private static ByteBufferBuilder bytes;
     private static boolean failed;
+    private static boolean warnedUnconsumed;
 
     private static RenderPipeline reversedZ, forwardZ;
     /** Shift of the scene the depth test tolerates, and room for a wider field of view (sprinting, speed). */
@@ -75,6 +77,30 @@ public final class PostShaderLight {
     }
 
     private PostShaderLight() {
+    }
+
+    /** Clears any unconsumed draws from the previous frame so PENDING never grows unboundedly. */
+    static void beginFrame() {
+        if (!PENDING.isEmpty()) {
+            if (!warnedUnconsumed) {
+                warnedUnconsumed = true;
+                DdLumen.LOGGER.warn("PostShaderLight draws were not consumed by Iris final pass; clearing queue");
+            }
+            PENDING.clear();
+        }
+    }
+
+    /** Frees native staging memory and clears failure state (disconnect / reload). */
+    public static void reset() {
+        PENDING.clear();
+        projection = null;
+        fog = null;
+        failed = false;
+        warnedUnconsumed = false;
+        if (bytes != null) {
+            bytes.close();
+            bytes = null;
+        }
     }
 
     /** Collect phase: remembers what to draw and the camera of this frame. */
@@ -87,6 +113,7 @@ public final class PostShaderLight {
             //#endif
             projection = RenderSystem.getProjectionMatrixBuffer();
             projectionType = RenderSystem.getProjectionType();
+            fog = RenderSystem.getShaderFog();
         }
         PENDING.add(new Draw(surface, radiance, pose));
     }
@@ -101,7 +128,11 @@ public final class PostShaderLight {
             if (!failed && projection != null) drawPending();
         } catch (RuntimeException e) {
             failed = true;
-            DdLumen.LOGGER.error("Drawing the light after the shader pack failed; it stays off under shaders", e);
+            if (bytes != null) {
+                bytes.close();
+                bytes = null;
+            }
+            DdLumen.LOGGER.error("Drawing the light after the shader pack failed; run /ddlumen reload to retry", e);
         } finally {
             PENDING.clear();
         }
@@ -114,7 +145,7 @@ public final class PostShaderLight {
         //#else
         var target = mc.getMainRenderTarget();
         //#endif
-        if (target.getColorTextureView() == null || target.getDepthTextureView() == null) return;
+        if (target.height <= 0 || target.getColorTextureView() == null || target.getDepthTextureView() == null) return;
 
         if (bytes == null) bytes = new ByteBufferBuilder(1 << 20);
         //#if MC >= 26.2
@@ -123,7 +154,8 @@ public final class PostShaderLight {
         BufferBuilder builder = new BufferBuilder(bytes, VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX_COLOR);
         //#endif
         // packs jitter the scene by up to about a pixel (TAA); the light has to pass the depth test on every frame
-        float slack = JITTER_PIXELS * 2f * (float) Math.tan(Math.toRadians(mc.options.fov().get() * FOV_MARGIN) / 2) / target.height;
+        double fovDeg = Math.min(170.0, Math.max(10.0, mc.options.fov().get() * FOV_MARGIN));
+        float slack = JITTER_PIXELS * 2f * (float) Math.tan(Math.toRadians(fovDeg) / 2.0) / target.height;
         for (Draw draw : PENDING) LightRenderer.emit(draw.surface(), draw.radiance(), false, draw.pose(), builder, slack);
         try (MeshData mesh = builder.build()) {
             if (mesh == null) return;
@@ -145,8 +177,10 @@ public final class PostShaderLight {
             GpuBufferSlice transform = RenderSystem.getDynamicUniforms()
                     .writeTransform(modelView, new Vector4f(1, 1, 1, 1), new Vector3f(), new Matrix4f());
             //#endif
+            GpuBufferSlice prevFog = RenderSystem.getShaderFog();
             RenderSystem.backupProjectionMatrix();
             RenderSystem.setProjectionMatrix(projection, projectionType);
+            if (fog != null) RenderSystem.setShaderFog(fog);
             try (GpuBuffer vertices = RenderSystem.getDevice().createBuffer(() -> "ddlumen light", GpuBuffer.USAGE_VERTEX, mesh.vertexBuffer());
                  //#if MC >= 26.4
                  RenderPass pass = RenderSystem.getDevice().createCommandEncoder().createRenderPass(() -> "ddlumen light after shaders",
@@ -186,6 +220,7 @@ public final class PostShaderLight {
                 passes++;
                 //#endif
             } finally {
+                RenderSystem.setShaderFog(prevFog);
                 RenderSystem.restoreProjectionMatrix();
             }
         }
@@ -208,6 +243,9 @@ public final class PostShaderLight {
     }
 
     public static void draw() {
+    }
+
+    public static void reset() {
     }
 }
 //#endif

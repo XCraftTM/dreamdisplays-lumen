@@ -1,6 +1,7 @@
 package dev.xcrafttm.ddlumen;
 
 import com.mojang.brigadier.arguments.FloatArgumentType;
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import dev.xcrafttm.ddlumen.capture.FrameCapture;
 import dev.xcrafttm.ddlumen.compat.IrisCompat;
 import dev.xcrafttm.ddlumen.light.ScreenLight;
@@ -8,7 +9,6 @@ import dev.xcrafttm.ddlumen.light.ScreenLights;
 import dev.xcrafttm.ddlumen.render.LightRenderer;
 import dev.xcrafttm.ddlumen.render.PostShaderLight;
 import net.fabricmc.api.ClientModInitializer;
-import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 //#if MC >= 1.19
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
@@ -21,10 +21,24 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 //#if MC >= 26.1
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents;
+import net.fabricmc.fabric.api.resource.v1.ResourceLoader;
+import net.minecraft.resources.Identifier;
+import net.minecraft.server.packs.PackType;
+import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 //#elif MC >= 1.21.11
 import net.fabricmc.fabric.api.client.rendering.v1.world.WorldRenderEvents;
+import net.fabricmc.fabric.api.resource.ResourceManagerHelper;
+import net.fabricmc.fabric.api.resource.SimpleSynchronousResourceReloadListener;
+import net.minecraft.resources.Identifier;
+import net.minecraft.server.packs.PackType;
+import net.minecraft.server.packs.resources.ResourceManager;
 //#else
 import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
+import net.fabricmc.fabric.api.resource.ResourceManagerHelper;
+import net.fabricmc.fabric.api.resource.SimpleSynchronousResourceReloadListener;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.packs.PackType;
+import net.minecraft.server.packs.resources.ResourceManager;
 //#endif
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -51,15 +65,47 @@ public final class DdLumen implements ClientModInitializer {
         //#if MC >= 26.1
         LevelRenderEvents.COLLECT_SUBMITS.register(ctx ->
                 LightRenderer.submit(ctx.submitNodeCollector(), ctx.poseStack(), ctx.levelState().cameraRenderState.pos));
-        ClientChunkEvents.CHUNK_LOAD.register((level, chunk) -> ScreenLights.onChunkLoaded(chunk.getPos().x(), chunk.getPos().z()));
+        ClientChunkEvents.CHUNK_LOAD.register((level, chunk) -> ScreenLights.onChunkChanged(chunk.getPos().x(), chunk.getPos().z()));
+        ClientChunkEvents.CHUNK_UNLOAD.register((level, chunk) -> ScreenLights.onChunkChanged(chunk.getPos().x(), chunk.getPos().z()));
+        ResourceLoader.get(PackType.CLIENT_RESOURCES).registerReloadListener(
+                Identifier.fromNamespaceAndPath("ddlumen", "surfaces"),
+                (ResourceManagerReloadListener) rm -> ScreenLights.reset());
         //#elif MC >= 1.21.11
         WorldRenderEvents.AFTER_ENTITIES.register(ctx ->
                 LightRenderer.submit(ctx.commandQueue(), ctx.matrices(), ctx.worldState().cameraRenderState.pos));
-        ClientChunkEvents.CHUNK_LOAD.register((level, chunk) -> ScreenLights.onChunkLoaded(chunk.getPos().x, chunk.getPos().z));
+        ClientChunkEvents.CHUNK_LOAD.register((level, chunk) -> ScreenLights.onChunkChanged(chunk.getPos().x, chunk.getPos().z));
+        ClientChunkEvents.CHUNK_UNLOAD.register((level, chunk) -> ScreenLights.onChunkChanged(chunk.getPos().x, chunk.getPos().z));
+        ResourceManagerHelper.get(PackType.CLIENT_RESOURCES).registerReloadListener(new SimpleSynchronousResourceReloadListener() {
+            @Override
+            public Identifier getFabricId() {
+                return Identifier.fromNamespaceAndPath("ddlumen", "surfaces");
+            }
+
+            @Override
+            public void onResourceManagerReload(ResourceManager rm) {
+                ScreenLights.reset();
+            }
+        });
         //#else
         WorldRenderEvents.AFTER_TRANSLUCENT.register(ctx ->
                 LightRenderer.submit(ctx.consumers(), ctx.matrixStack(), ctx.camera().getPosition()));
-        ClientChunkEvents.CHUNK_LOAD.register((level, chunk) -> ScreenLights.onChunkLoaded(chunk.getPos().x, chunk.getPos().z));
+        ClientChunkEvents.CHUNK_LOAD.register((level, chunk) -> ScreenLights.onChunkChanged(chunk.getPos().x, chunk.getPos().z));
+        ClientChunkEvents.CHUNK_UNLOAD.register((level, chunk) -> ScreenLights.onChunkChanged(chunk.getPos().x, chunk.getPos().z));
+        ResourceManagerHelper.get(PackType.CLIENT_RESOURCES).registerReloadListener(new SimpleSynchronousResourceReloadListener() {
+            @Override
+            public ResourceLocation getFabricId() {
+                //#if MC >= 1.21
+                return ResourceLocation.fromNamespaceAndPath("ddlumen", "surfaces");
+                //#else
+                return new ResourceLocation("ddlumen", "surfaces");
+                //#endif
+            }
+
+            @Override
+            public void onResourceManagerReload(ResourceManager rm) {
+                ScreenLights.reset();
+            }
+        });
         //#endif
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> ScreenLights.clear());
         registerCommands();
@@ -91,6 +137,9 @@ public final class DdLumen implements ClientModInitializer {
         return literal("ddlumen")
                 .then(literal("reload").executes(ctx -> {
                     LumenConfig.load();
+                    //#if MC >= 1.21.11
+                    IrisCompat.assignPipeline(LightRenderer.PIPELINE);
+                    //#endif
                     ScreenLights.reset();
                     ctx.getSource().sendFeedback(Texts.translatable("ddlumen.command.reloaded"));
                     return 1;
