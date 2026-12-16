@@ -8,24 +8,35 @@ import com.mojang.blaze3d.vertex.ByteBufferBuilder;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.MeshData;
 import com.mojang.blaze3d.vertex.PoseStack;
-//#if MC >= 26.3
+//#if MC >= 26.4
+import com.mojang.blaze3d.pipeline.RenderPipeline;
+import com.mojang.renderpearl.api.buffers.GpuBuffer;
+import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
+import com.mojang.renderpearl.api.commands.RenderPass;
+import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
+import net.minecraft.client.renderer.RenderPassLayouts;
+import net.minecraft.client.renderer.texture.TextureHandle;
+//#elif MC >= 26.3
 import com.mojang.renderpearl.api.buffers.GpuBuffer;
 import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
 import com.mojang.renderpearl.api.commands.RenderPass;
 import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
 import com.mojang.renderpearl.api.pipeline.RenderPipeline;
+import net.minecraft.client.renderer.texture.AbstractTexture;
 //#elif MC >= 26.2
 import com.mojang.blaze3d.PrimitiveTopology;
 import com.mojang.blaze3d.buffers.GpuBuffer;
 import com.mojang.blaze3d.buffers.GpuBufferSlice;
 import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.systems.RenderPass;
+import net.minecraft.client.renderer.texture.AbstractTexture;
 //#else
 import com.mojang.blaze3d.buffers.GpuBuffer;
 import com.mojang.blaze3d.buffers.GpuBufferSlice;
 import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.systems.RenderPass;
 import com.mojang.blaze3d.vertex.VertexFormat;
+import net.minecraft.client.renderer.texture.AbstractTexture;
 import org.joml.Vector3f;
 import org.joml.Vector4f;
 //#endif
@@ -34,7 +45,6 @@ import dev.xcrafttm.ddlumen.compat.IrisCompat;
 import dev.xcrafttm.ddlumen.light.LitSurface;
 import net.minecraft.client.Minecraft;
 import com.mojang.blaze3d.ProjectionType;
-import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.client.renderer.texture.TextureAtlas;
 import org.joml.Matrix4f;
 
@@ -124,7 +134,11 @@ public final class PostShaderLight {
             RenderSystem.AutoStorageIndexBuffer indices = RenderSystem.getSequentialBuffer(VertexFormat.Mode.QUADS);
             //#endif
             GpuBuffer indexBuffer = indices.getBuffer(indexCount);
+            //#if MC >= 26.4
+            TextureHandle atlas = mc.getTextureManager().getTexture(TextureAtlas.LOCATION_BLOCKS);
+            //#else
             AbstractTexture atlas = mc.getTextureManager().getTexture(TextureAtlas.LOCATION_BLOCKS);
+            //#endif
             //#if MC >= 26.2
             GpuBufferSlice transform = RenderSystem.getDynamicUniforms().writeTransform(modelView, new Matrix4f());
             //#else
@@ -134,21 +148,28 @@ public final class PostShaderLight {
             RenderSystem.backupProjectionMatrix();
             RenderSystem.setProjectionMatrix(projection, projectionType);
             try (GpuBuffer vertices = RenderSystem.getDevice().createBuffer(() -> "ddlumen light", GpuBuffer.USAGE_VERTEX, mesh.vertexBuffer());
-                 //#if MC >= 26.2
+                 //#if MC >= 26.4
+                 RenderPass pass = RenderSystem.getDevice().createCommandEncoder().createRenderPass(() -> "ddlumen light after shaders",
+                         RenderPassLayouts.COLOR_DEPTH, target.getColorTextureView(), Optional.empty(), target.getDepthTextureView(), OptionalDouble.empty())) {
+                 //#elif MC >= 26.2
                  RenderPass pass = RenderSystem.getDevice().createCommandEncoder().createRenderPass(() -> "ddlumen light after shaders",
                          target.getColorTextureView(), Optional.empty(), target.getDepthTextureView(), OptionalDouble.empty())) {
                  //#else
                  RenderPass pass = RenderSystem.getDevice().createCommandEncoder().createRenderPass(() -> "ddlumen light after shaders",
                          target.getColorTextureView(), OptionalInt.empty(), target.getDepthTextureView(), OptionalDouble.empty())) {
                  //#endif
-                //#if MC >= 26.3
+                //#if MC >= 26.4
+                pass.setPipeline(RenderSystem.getCompiledPipeline(pipeline(), RenderPassLayouts.COLOR_DEPTH.subpass(0)));
+                //#elif MC >= 26.3
                 pass.setPipeline(RenderSystem.getCompiledPipeline(pipeline()));
                 //#else
                 pass.setPipeline(pipeline());
                 //#endif
                 RenderSystem.bindDefaultUniforms(pass);
                 pass.setUniform("DynamicTransforms", transform);
-                //#if MC >= 26.3
+                //#if MC >= 26.4
+                pass.setUniform("Sampler0", atlas.textureView(), atlas.sampler());
+                //#elif MC >= 26.3
                 pass.setUniform("Sampler0", atlas.getTextureView(), atlas.getSampler());
                 //#else
                 pass.bindTexture("Sampler0", atlas.getTextureView(), atlas.getSampler());

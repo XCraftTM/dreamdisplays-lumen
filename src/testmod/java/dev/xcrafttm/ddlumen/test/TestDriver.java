@@ -97,8 +97,6 @@ public final class TestDriver implements ClientModInitializer {
             return;
         }
         if (screen(mc) != null) return;
-
-        if (screen(mc) != null) return;
         Phase phase = null;
         ScreenLight light = ScreenLights.all().stream().findFirst().orElse(null);
         if (light != null) {
@@ -206,17 +204,18 @@ public final class TestDriver implements ClientModInitializer {
         if (light == null || !light.isLit()) return;
         if (menuOpenedAt == 0) {
             try {
-                Class<?> registry = Class.forName("com.dreamdisplays.platform.client.displays.DisplayRegistry");
-                Object instance = registry.getField("INSTANCE").get(null);
+                var live = com.dreamdisplays.platform.client.display.registry.LiveDisplays.Companion.getCurrent();
                 Object screen = null;
-                for (var m : registry.getMethods()) {
-                    if (m.getName().equals("getScreens") && java.util.Map.class.isAssignableFrom(m.getReturnType())) {
-                        screen = ((java.util.Map<?, ?>) m.invoke(instance)).get(light.id);
+                if (live != null) {
+                    for (var m : com.dreamdisplays.platform.client.display.registry.LiveDisplays.class.getMethods()) {
+                        if (m.getName().equals("getScreens") && java.util.Map.class.isAssignableFrom(m.getReturnType())) {
+                            screen = ((java.util.Map<?, ?>) m.invoke(live)).get(light.id);
+                        }
                     }
                 }
                 LumenConfig.get().setDisplayLight(light.id, 1.5f);
                 com.dreamdisplays.platform.client.ui.DisplayMenu.Companion.open(
-                        (com.dreamdisplays.platform.client.displays.DisplayScreen) screen);
+                        (com.dreamdisplays.platform.client.display.screen.DisplayScreen) screen);
                 menuOpenedAt = now;
             } catch (ReflectiveOperationException e) {
                 TestScene.LOG.error("Could not open the display menu", e);

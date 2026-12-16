@@ -2,7 +2,9 @@ package dev.xcrafttm.ddlumen.render;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
-//#if MC >= 26.3
+//#if MC >= 26.4
+import com.mojang.blaze3d.pipeline.RenderPipeline;
+//#elif MC >= 26.3
 import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 //#elif MC >= 1.21.11
 import com.mojang.blaze3d.pipeline.RenderPipeline;
@@ -39,6 +41,12 @@ public final class LightRenderer {
     //#if MC >= 1.21.11
     public static final RenderPipeline PIPELINE = Pipelines.additive("pipeline/screen_light", Pipelines.REVERSED_Z);
 
+    //#if MC >= 26.4
+    private static final RenderType RENDER_TYPE = RenderType.create("ddlumen_screen_light",
+            RenderSetup.builder(Pipelines.oitProvider("ddlumen_screen_light", PIPELINE))
+                    .withTexture("Sampler0", TextureAtlas.LOCATION_BLOCKS)
+                    .createRenderSetup());
+    //#else
     private static final RenderType RENDER_TYPE = RenderType.create("ddlumen_screen_light",
             RenderSetup.builder(PIPELINE)
                     .withTexture("Sampler0", TextureAtlas.LOCATION_BLOCKS)
@@ -46,6 +54,7 @@ public final class LightRenderer {
                     .setOitPipelines(Pipelines.oit("ddlumen_screen_light"))
                     //#endif
                     .createRenderSetup());
+    //#endif
 
     static {
         IrisCompat.assignPipeline(PIPELINE);

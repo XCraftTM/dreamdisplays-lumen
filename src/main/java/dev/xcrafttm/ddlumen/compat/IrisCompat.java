@@ -1,6 +1,8 @@
 package dev.xcrafttm.ddlumen.compat;
 
-//#if MC >= 26.3
+//#if MC >= 26.4
+import com.mojang.blaze3d.pipeline.RenderPipeline;
+//#elif MC >= 26.3
 import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 //#elif MC >= 1.21.11
 import com.mojang.blaze3d.pipeline.RenderPipeline;

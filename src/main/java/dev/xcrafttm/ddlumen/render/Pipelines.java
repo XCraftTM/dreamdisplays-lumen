@@ -2,7 +2,21 @@ package dev.xcrafttm.ddlumen.render;
 
 //#if MC >= 1.21.11
 
-//#if MC >= 26.3
+//#if MC >= 26.4
+import com.mojang.blaze3d.pipeline.RenderPipeline;
+import com.mojang.renderpearl.api.pipeline.BlendFactor;
+import com.mojang.renderpearl.api.pipeline.BlendFunction;
+import com.mojang.renderpearl.api.pipeline.ColorTargetState;
+import com.mojang.renderpearl.api.pipeline.CompareOp;
+import com.mojang.renderpearl.api.pipeline.DepthStencilState;
+import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
+import net.minecraft.client.renderer.BindGroupLayouts;
+import net.minecraft.client.renderer.oit.OitStage;
+import net.minecraft.client.renderer.pipeline.RenderPipelines;
+import java.util.EnumMap;
+import java.util.Map;
+import java.util.function.Function;
+//#elif MC >= 26.3
 import com.mojang.renderpearl.api.pipeline.BlendFactor;
 import com.mojang.renderpearl.api.pipeline.BlendFunction;
 import com.mojang.renderpearl.api.pipeline.ColorTargetState;
@@ -11,6 +25,7 @@ import com.mojang.renderpearl.api.pipeline.DepthStencilState;
 import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
 import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import net.minecraft.client.renderer.BindGroupLayouts;
+import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.client.renderer.oit.OitPipelineSet;
 //#elif MC >= 26.2
 import com.mojang.blaze3d.PrimitiveTopology;
@@ -21,6 +36,7 @@ import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.platform.BlendFactor;
 import com.mojang.blaze3d.platform.CompareOp;
 import net.minecraft.client.renderer.BindGroupLayouts;
+import net.minecraft.client.renderer.RenderPipelines;
 //#elif MC >= 26.1
 import com.mojang.blaze3d.pipeline.BlendFunction;
 import com.mojang.blaze3d.pipeline.ColorTargetState;
@@ -30,6 +46,7 @@ import com.mojang.blaze3d.platform.CompareOp;
 import com.mojang.blaze3d.platform.DestFactor;
 import com.mojang.blaze3d.platform.SourceFactor;
 import com.mojang.blaze3d.vertex.VertexFormat;
+import net.minecraft.client.renderer.RenderPipelines;
 //#else
 import com.mojang.blaze3d.pipeline.BlendFunction;
 import com.mojang.blaze3d.pipeline.RenderPipeline;
@@ -37,9 +54,9 @@ import com.mojang.blaze3d.platform.DepthTestFunction;
 import com.mojang.blaze3d.platform.DestFactor;
 import com.mojang.blaze3d.platform.SourceFactor;
 import com.mojang.blaze3d.vertex.VertexFormat;
+import net.minecraft.client.renderer.RenderPipelines;
 //#endif
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
-import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.resources.Identifier;
 
 /** The render pipelines of the light, for each rendering API generation. */
@@ -100,7 +117,14 @@ final class Pipelines {
 
     //#if MC >= 26.2
     private static RenderPipeline.Snippet snippet(DepthStencilState depth) {
+        //#if MC >= 26.4
+        return RenderPipeline.builder(RenderPipelines.GLOBALS_SNIPPET)
+                .withBindGroupLayout(BindGroupLayouts.PROJECTION)
+                .withBindGroupLayout(BindGroupLayouts.DYNAMIC_TRANSFORMS)
+                .withBindGroupLayout(BindGroupLayouts.FOG)
+        //#else
         return RenderPipeline.builder(RenderPipelines.MATRICES_FOG_SNIPPET)
+        //#endif
                 .withVertexShader(id("core/screen_light"))
                 .withFragmentShader(id("core/screen_light"))
                 .withBindGroupLayout(BindGroupLayouts.SAMPLER0)
@@ -111,7 +135,30 @@ final class Pipelines {
     }
     //#endif
 
-    //#if MC >= 26.3
+    //#if MC >= 26.4
+    /** Pipeline provider for Minecraft 26.4's improved transparency (OIT stages plus the non-OIT fallback). */
+    static Function<OitStage, RenderPipeline> oitProvider(String suffix, RenderPipeline nonOit) {
+        DepthStencilState depth = depth(true);
+        RenderPipeline.Snippet base = snippet(depth);
+        Map<OitStage, RenderPipeline> stages = new EnumMap<>(OitStage.class);
+        stages.put(OitStage.DEPTH_BOUNDS, RenderPipeline.builder(base, RenderPipelines.OIT_DEPTH_BOUNDS_SNIPPET)
+                .withLocation(id("pipeline/" + suffix + "_oit_depth_bounds"))
+                .withShaderDefine("OIT_ADDITIVE")
+                .withDepthStencilState(depth)
+                .build());
+        stages.put(OitStage.TRANSMITTANCE, RenderPipeline.builder(base, RenderPipelines.OIT_TRANSMITTANCE_SNIPPET)
+                .withLocation(id("pipeline/" + suffix + "_oit_transmittance"))
+                .withShaderDefine("OIT_ADDITIVE")
+                .withDepthStencilState(depth)
+                .build());
+        stages.put(OitStage.ACCUMULATE, RenderPipeline.builder(base, RenderPipelines.OIT_ACCUMULATE_SNIPPET)
+                .withLocation(id("pipeline/" + suffix + "_oit_accumulate"))
+                .withShaderDefine("OIT_ADDITIVE")
+                .withDepthStencilState(depth)
+                .build());
+        return stage -> stage == null ? nonOit : stages.get(stage);
+    }
+    //#elif MC >= 26.3
     /** The same pass for Minecraft's improved transparency (an additive surface there). */
     static OitPipelineSet oit(String suffix) {
         DepthStencilState depth = depth(true);

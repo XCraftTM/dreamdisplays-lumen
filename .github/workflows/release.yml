@@ -30,7 +30,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          version=$(grep '^mod_version=' gradle.properties | cut -d= -f2)
+          version=$(grep '^mod_version=' gradle.properties | cut -d= -f2 | tr -d '\r')
           tag="v$version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"

@@ -2,8 +2,8 @@ package dev.xcrafttm.ddlumen.mixin;
 
 import com.dreamdisplays.api.media.model.FramePixelFormat;
 import com.dreamdisplays.api.media.player.GpuTextureRef;
-import com.dreamdisplays.platform.client.render.GpuFrameUploader;
-import com.dreamdisplays.platform.client.render.GpuTextureHandle;
+import com.dreamdisplays.platform.client.render.upload.GpuFrameUploader;
+import com.dreamdisplays.platform.client.compat.render.texture.GpuTextureHandle;
 //#if MC >= 26.3
 import com.mojang.renderpearl.api.textures.GpuTexture;
 //#elif MC >= 1.21.11

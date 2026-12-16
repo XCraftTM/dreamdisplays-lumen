@@ -2,7 +2,7 @@ package dev.xcrafttm.ddlumen.mixin;
 
 import dev.xcrafttm.ddlumen.Texts;
 import com.dreamdisplays.libs.kotlin.Unit;
-import com.dreamdisplays.platform.client.displays.DisplayScreen;
+import com.dreamdisplays.platform.client.display.screen.DisplayScreen;
 import com.dreamdisplays.platform.client.ui.DisplayMenu;
 import com.dreamdisplays.platform.client.ui.kit.UiScreenBase;
 import com.dreamdisplays.platform.client.ui.menu.SettingsSection;

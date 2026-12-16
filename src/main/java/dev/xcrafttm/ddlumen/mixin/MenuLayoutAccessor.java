@@ -1,6 +1,6 @@
 package dev.xcrafttm.ddlumen.mixin;
 
-import com.dreamdisplays.platform.client.ui.kit.UiRect;
+import com.dreamdisplays.core.ui.UiRect;
 import com.dreamdisplays.platform.client.ui.menu.MenuLayout;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.gen.Invoker;

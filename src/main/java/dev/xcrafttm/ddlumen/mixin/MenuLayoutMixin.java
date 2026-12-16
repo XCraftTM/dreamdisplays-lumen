@@ -1,6 +1,6 @@
 package dev.xcrafttm.ddlumen.mixin;
 
-import com.dreamdisplays.platform.client.ui.kit.UiRect;
+import com.dreamdisplays.core.ui.UiRect;
 import com.dreamdisplays.platform.client.ui.menu.MenuLayout;
 import com.dreamdisplays.platform.client.ui.widgets.SuggestionsPanel;
 import com.llamalad7.mixinextras.injector.ModifyReturnValue;
