@@ -1,6 +1,6 @@
 # Dream Displays Lumen
 
-An addon for [Dream Displays](https://modrinth.com/mod/dreamdisplays) (Minecraft 1.18.2 – 26.4, Fabric): a display lights up
+An addon for [Dream Displays](https://modrinth.com/mod/dreamdisplays) (Minecraft 1.18.2 – 26.4.1, Fabric): a display lights up
 the room in the colors of its video, like a real screen or a cinema canvas. It works with and without shaders.
 
 - **Colored light per area of the picture.** Each frame is reduced to a grid of zone colors (4 × 3 by default).
@@ -25,7 +25,7 @@ Downloads: [GitHub releases](https://github.com/XCraftTM/dreamdisplays-lumen/rel
 
 | | |
 |---|---|
-| Minecraft | 1.18.2, 1.19.4, 1.20.1, 1.21.1, 1.21.11, 26.1.2, 26.2, 26.3, 26.4 (one jar each) |
+| Minecraft | 1.18.2, 1.19.4, 1.20.1, 1.21.1, 1.21.11, 26.1.2, 26.2, 26.3, 26.4, 26.4.1 (one jar each) |
 | Loader | Fabric (or Quilt), Fabric Loader 0.20.1 or newer |
 | Fabric API | yes |
 | Dream Displays | 1.10.12 or newer (client) |
@@ -36,7 +36,7 @@ The mod is client-only: servers only need Dream Displays itself (plugin or serve
 
 What differs between versions:
 
-| | 26.3 – 26.4 | 26.1.2 – 26.2 | 1.21.11 | 1.18.2 – 1.21.1 |
+| | 26.3 – 26.4.1 | 26.1.2 – 26.2 | 1.21.11 | 1.18.2 – 1.21.1 |
 |---|---|---|---|---|
 | Colored light without shaders | yes | yes | yes | yes (no brightness above the texture's own color) |
 | Colored light with Iris | after the pack's final pass | same | same | off for now |
@@ -114,7 +114,7 @@ One source tree for every Minecraft version, through a comment preprocessor (`//
 see `preprocess.gradle`). `versions/<mc>.properties` pins each version's dependencies.
 
 ```bash
-./gradlew build                                # 26.4: build/libs/dreamdisplays-lumen-<version>+26.4.jar
+./gradlew build                                # 26.4.1: build/libs/dreamdisplays-lumen-<version>+26.4.1.jar
 ./gradlew build -Pminecraft_version=1.21.1     # another version
 scripts/build-all.sh                           # every version into dist/
 ./gradlew runClient             # dev client with Dream Displays and LambDynamicLights
